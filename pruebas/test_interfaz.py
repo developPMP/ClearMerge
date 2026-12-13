@@ -112,7 +112,66 @@ class Archivo(ConVentana):
         def tecla(k): QTest.keySequence(w.ed["b"], atajo(k)); app.processEvents()
         self.assertEqual(w.actual, 0); tecla("Down"); self.assertEqual(w.actual, 1)
         tecla("Right"); self.assertEqual(w.ed["b"].texto(), "1\nX\n3\n4\n")
-        tecla("Left"); self.assertEqual(w.ed["a"].texto(), "1\nX\n3\n4\n")
+        tecla("Up"); tecla("Left"); self.assertEqual(w.ed["a"].texto(), "1\nX\n3\n4\n")
+
+    def largo(self):
+        a = ["l%d" % k for k in range(1000)]; b = list(a)
+        for k in (10, 400, 990): b[k] = "cambio"
+        w = self.archivos("\n".join(a).encode(), "\n".join(b).encode())
+        return w, lambda: tuple(w.acciones[k].isEnabled() for k in ("anterior", "siguiente"))
+
+    def test_siguiente_se_detiene_en_el_ultimo(self):
+        w, activas = self.largo(); r = [(w.actual, activas())]
+        for p in (1, 1, 1, 1): w.mover(p); r.append((w.actual, activas()))
+        fin = (2, (True, False)); self.assertEqual(r, [(0, (False, True)), (1, (True, True)), fin, fin, fin])
+        y = w.ed["a"].verticalScrollBar().value(); w.acciones["siguiente"].trigger(); self.assertEqual(w.ed["a"].verticalScrollBar().value(), y)
+        for _ in range(5): w.mover(-1)
+        self.assertEqual((w.actual, activas()), (0, (False, True)))
+
+    def test_navega_desde_el_cursor(self):
+        w, activas = self.largo(); e = w.ed["b"]; w.ir_a(2)
+        def cursor(n): c = e.textCursor(); c.setPosition(e.document().findBlockByNumber(n).position()); e.setTextCursor(c)
+        cursor(200); self.assertEqual(activas(), (True, True)); w.mover(1); self.assertEqual(w.actual, 1)
+        cursor(200); w.mover(-1); self.assertEqual(w.actual, 0)
+        cursor(995); self.assertEqual(activas(), (True, False)); cursor(0); self.assertEqual(activas(), (False, True))
+
+    def test_bajar_con_la_rueda_y_siguiente_no_retrocede(self):
+        w, activas = self.largo(); s = w.ed["a"].verticalScrollBar(); self.assertEqual(w.actual, 0)
+        s.setValue(600); self.assertEqual((w.actual, activas()), (-1, (True, True)))
+        w.mover(1); self.assertEqual(w.actual, 2)
+        w.ir_a(0); s.setValue(s.maximum()); self.assertEqual((w.actual, activas()), (2, (True, False)))
+        y = s.value(); w.mover(1); self.assertEqual(s.value(), y)
+        w.ir_a(0); s.setValue(600); w.mover(-1); self.assertEqual(w.actual, 1)
+
+    def test_recalculo_pendiente_no_hace_retroceder(self):
+        w, _ = self.largo(); s = w.ed["a"].verticalScrollBar(); s.setValue(390); self.assertEqual(w.actual, 1)
+        w._texto_cambiado("b"); w.mover(1); self.assertEqual(w.actual, 2)
+
+    def test_siguiente_nunca_sube_la_vista(self):
+        a = ["l%d" % k for k in range(500)]; b = [x + "!" if k % 9 == 0 else x for k, x in enumerate(a)]
+        w = self.archivos("\n".join(a).encode(), "\n".join(b).encode()); s = [w.ed[l].verticalScrollBar() for l in "ab"]
+        for inicio in (0, 37, 250, 440, s[0].maximum()):
+            for paso in (1, -1):
+                s[0].setValue(inicio); previo, act = [x.value() for x in s], None
+                for _ in range(70):
+                    w.mover(paso); y = [x.value() for x in s]
+                    self.assertTrue(all((n - p) * paso >= 0 for n, p in zip(y, previo)), (inicio, paso, previo, y))
+                    self.assertTrue(act is None or (w.actual - act) * paso >= 0); self.assertTrue(w._se_ve(w.actual))
+                    previo, act = y, w.actual
+                self.assertEqual(w.actual, len(w.bloques) - 1 if paso > 0 else 0)
+
+    def test_recargar_conserva_la_posicion(self):
+        w, _ = self.largo(); w.ir_a(1); w.recargar(False); self.assertEqual(w.actual, 1); w.mover(1); self.assertEqual(w.actual, 2)
+
+    def test_quitar_una_diferencia_escribiendo_y_seguir(self):
+        w, _ = self.largo(); w.ir_a(1); e = w.ed["b"]; w._ultimo = "b"; c = e.textCursor()
+        c.movePosition(c.MoveOperation.EndOfLine, c.MoveMode.KeepAnchor); e.setTextCursor(c); QTest.keyClicks(e, "l400"); QTest.qWait(250)
+        self.assertEqual((len(w.bloques), w.actual), (2, -1)); w.mover(1); self.assertEqual(w.actual, 1); self.assertEqual(w.bloques[1].i1, 990)
+
+    def test_pasar_el_ultimo_bloque_no_retrocede(self):
+        w, activas = self.largo(); w.ir_a(2); y = w.ed["b"].verticalScrollBar().value(); w.pasar_bloque(2, "a")
+        self.assertEqual(w.ed["b"].verticalScrollBar().value(), y); self.assertEqual(len(w.bloques), 2); self.assertEqual(activas(), (True, False))
+        w.mover(-1); self.assertEqual(w.actual, 1); w.pasar_bloque(0, "a"); self.assertEqual(w.actual, 0)
 
     def test_archivo_completo_crea_el_que_falta(self):
         datos = "año\r\nb\n".encode("cp1252")
@@ -204,6 +263,48 @@ class Carpetas(ConVentana):
             self.v.activateWindow(); ar.setFocus(); app.processEvents(); QTest.keyClick(ar, Qt.Key_Return); self.assertEqual(f.call_count, 2)
             doble(s); self.assertFalse(s.isExpanded()); self.assertEqual(f.call_count, 2)
 
+    def fusionar(self, *rels):
+        for r in rels:
+            self.poner(self.a, r, b"1\n"); self.poner(self.b, r, b"2\n")
+        c = self.carpetas(); ws = []
+        for r in rels:
+            w = self.v.abrir_archivos(*(os.path.join(x, *r.split("/")) for x in (c.comp.rutas["a"], c.comp.rutas["b"])))
+            w.pasar_bloque(0, "a"); ws.append(w)
+        self.v.tabs.setCurrentWidget(c); return c, ws
+
+    def estado(self, c, rel): return c._items[rel.replace("/", os.sep)].text(vista_carpetas.COL_ESTADO)
+
+    def test_fusionado_sin_guardar_se_senala(self):
+        c, (w,) = self.fusionar("s/x"); self.assertEqual(self.estado(c, "s/x"), "● Igual, sin guardar")
+        self.assertIn("falta guardar B", w.aviso_texto.text()); self.assertEqual(w.info.text(), "Sin guardar")
+        c.actualizar(); self.esperar(c); self.assertEqual(self.estado(c, "s/x"), "● Igual, sin guardar")
+        w.acciones["deshacer"].trigger(); w.recalcular(); self.assertEqual(self.estado(c, "s/x"), N.MODIFICADO)
+
+    def test_refrescar_ofrece_guardar_lo_fusionado(self):
+        c, ws = self.fusionar("s/x", "y"); self.respuesta = None
+        c.acciones["actualizar"].trigger(); self.esperar(c); self.assertEqual(self.leer(self.b, "y"), b"2\n")
+        self.respuesta = 1; c.acciones["actualizar"].trigger(); self.esperar(c); self.assertIn("y", self.filas(c))
+        self.respuesta = 0; c.acciones["actualizar"].trigger(); self.esperar(c); self.assertEqual(self.filas(c), set())
+        self.assertEqual((self.leer(self.b, "s/x"), self.leer(self.b, "y")), (b"1\n", b"1\n")); self.assertEqual(len(self.preguntas), 3)
+        c.acciones["actualizar"].trigger(); self.esperar(c); self.assertEqual(len(self.preguntas), 3)
+
+    def test_boton_guardar_del_aviso(self):
+        c, (w,) = self.fusionar("x"); w.aviso_guardar.click(); self.esperar(c); self.assertEqual(self.filas(c), set())
+        self.assertFalse(w.aviso.isVisibleTo(w))
+
+    def test_refrescar_durante_otra_comparacion_no_se_pierde(self):
+        self.poner(self.a, "x"); c = self.carpetas(); reales = []; original = N.Comparacion
+        def lenta(*a, **k): r = original(*a, **k); reales.append(1); time.sleep(.1); return r
+        with mock.patch.object(N, "Comparacion", lenta):
+            c.actualizar()
+            while not reales: QTest.qWait(1)
+            self.poner(self.b, "x"); c.actualizar(); self.esperar(c); QTest.qWait(20); self.esperar(c)
+        self.assertEqual(len(reales), 2); self.assertEqual(self.filas(c), set())
+
+    def test_descartar_quita_la_marca(self):
+        c, (w,) = self.fusionar("x"); self.respuesta = 1; self.v.cerrar_pestana(self.v.tabs.indexOf(w))
+        self.assertEqual(self.estado(c, "x"), N.MODIFICADO)
+
     def test_binario_avisa_y_se_copia_completo(self):
         self.poner(self.a, "x", b"\0" * 9); self.poner(self.b, "x", b"\0" * 8); c = self.carpetas(); self.elegir(c, "x"); c.abrir()
         self.assertIn("binario", self.avisos[0]); c.copiar("a"); self.esperar(c); self.assertEqual(self.leer(self.b, "x"), b"\0" * 9)
@@ -216,9 +317,23 @@ class Carpetas(ConVentana):
     def test_navegar_cambios(self):
         for x in ("a/1", "b/2", "3"): self.poner(self.a, x)
         c = self.carpetas(); act = lambda: c.arbol.currentItem().data(0, vista_carpetas.NODO).nombre
-        r = []
-        for p in (1, 1, 1, 1, -1, -1): c.ir_a_cambio(p); r.append(act())
-        self.assertEqual(r, ["1", "2", "3", "1", "3", "2"])
+        activas = lambda: tuple(c.acciones[k].isEnabled() for k in ("anterior", "siguiente"))
+        r = []; self.assertEqual(activas(), (False, True))
+        for p in (1, 1, 1, 1, -1, -1, -1): c.ir_a_cambio(p); r.append((act(), activas()))
+        ini, med, fin = (False, True), (True, True), (True, False)
+        self.assertEqual(r, [("1", ini), ("2", med), ("3", fin), ("3", fin), ("2", med), ("1", ini), ("1", ini)])
+
+    def test_navegar_desde_lo_visible(self):
+        for k in range(200): self.poner(self.a, "f%03d" % k)
+        c = self.carpetas(); c.ir_a_cambio(1); act = lambda: int(c.arbol.currentItem().text(0)[1:]); self.assertEqual(act(), 0)
+        s = c.arbol.verticalScrollBar(); s.setValue(s.maximum() // 2); c.ir_a_cambio(1); self.assertGreater(act(), 50)
+        c.arbol.setCurrentItem(c._filas()[0]); s.setValue(s.maximum()); c.ir_a_cambio(1); self.assertGreater(act(), 150)
+
+    def test_el_titulo_muestra_la_version(self):
+        self.carpetas(); self.assertRegex(self.v.windowTitle(), r"ClearMerge \d+\.\d+\.\d+$")
+        menus = [a.text() for a in self.v.menuBar().actions()]
+        self.assertEqual(menus, ["Archivo", f"Versión {comparador.VERSION}"])
+        self.v.menuBar().actions()[1].menu().actions()[0].trigger(); self.assertIn(comparador.VERSION, self.avisos[0])
 
     def test_carpeta_inexistente(self):
         c = self.v.nueva_carpetas(self.a, self.a + "zz"); self.assertIn("no existe", self.avisos[0]); self.assertFalse(c.ocupado())

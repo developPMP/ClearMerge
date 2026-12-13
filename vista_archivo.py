@@ -6,8 +6,8 @@ import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QFontDatabase, QKeyEvent, QKeySequence, QPainter,
-                           QPainterPath, QPen, QTextCursor)
-from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit,
+                           QPainterPath, QPalette, QPen, QTextCursor)
+from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QSizePolicy, QToolBar, QToolTip, QVBoxLayout, QWidget)
 
 import nucleo
@@ -277,9 +277,11 @@ class VistaArchivo(QWidget):
         self.opc = nucleo.Opciones(ignorar_eol=opciones.ignorar_eol, ignorar_espacios=opciones.ignorar_espacios)
         self.formato, self.fiel, self._antes_de_copiar, self.crear = {}, {}, {"a": None, "b": None}, {}
         self.bloques, self.actual = [], -1
+        self._inicios, self._ultimo = {"a": [], "b": []}, "b"
+        self._libre = None      # lado cuyo cursor está fuera de los bloques: se navega desde ahí
         self._moviendo, self._costo = False, 0
         self._construir()
-        self._reloj = QTimer(self, singleShot=True, timeout=self.recalcular)
+        self._reloj = QTimer(self, singleShot=True, timeout=self._tras_editar)
         for l in "ab":
             self._cargar_editor(l)
         for l in "ab":
@@ -336,11 +338,18 @@ class VistaArchivo(QWidget):
         barra.addWidget(hueco)
         barra.addWidget(esp)
 
-        self.aviso = QLabel(wordWrap=True, visible=False)
-        self.aviso.setMargin(6)
+        self.aviso = QWidget(visible=False)
+        self.aviso.setAutoFillBackground(True)
+        self.aviso_texto = QLabel(wordWrap=True)
+        self.aviso_guardar = QPushButton("Guardar ahora", clicked=lambda *_: self.guardar_todo())
+        fila_aviso = QHBoxLayout(self.aviso)
+        fila_aviso.setContentsMargins(8, 4, 8, 4)
+        fila_aviso.addWidget(self.aviso_texto, 1)
+        fila_aviso.addWidget(self.aviso_guardar)
         self.rotulo = {l: Ruta() for l in "ab"}
         self.detalle_fmt = {l: QLabel() for l in "ab"}
         self.info = QLabel(alignment=Qt.AlignCenter)
+        self.info.setContentsMargins(8, 0, 8, 0)
 
         rejilla = QGridLayout()
         rejilla.setContentsMargins(6, 0, 6, 4)
@@ -393,7 +402,7 @@ class VistaArchivo(QWidget):
 
     def _editor_activo(self):
         return self.ed["a"] if self.ed["a"].hasFocus() else self.ed["b"] if self.ed["b"].hasFocus() \
-            else self.ed[getattr(self, "_ultimo", "b")]
+            else self.ed[self._ultimo]
 
     def lineas(self, l):
         return self.ed[l].texto().split("\n")
@@ -432,7 +441,18 @@ class VistaArchivo(QWidget):
 
     def _asegurar_al_dia(self):
         if self._reloj.isActive():
-            self.recalcular()
+            self._tras_editar()
+
+    def _tras_editar(self):
+        antes, n = self.bloques, len(self.bloques)
+        self.recalcular()
+        arriba, abajo = self._pantalla(self._ultimo)
+        if self.bloques == antes or not arriba <= self.ed[self._ultimo].textCursor().blockNumber() <= abajo:
+            return      # nada cambió, o el cursor quedó fuera de la vista: no sirve de referencia
+        self._libre = None
+        self._cursor_movido(self._ultimo)
+        if self._libre and len(self.bloques) < n:
+            self._fijar_actual(-1)      # la diferencia que se editó ya no existe: ninguna queda marcada
 
     def _refrescar(self):
         for l in "ab":
@@ -447,8 +467,12 @@ class VistaArchivo(QWidget):
                 self.editable(l) and self.editable(OTRO[l]) and
                 (self.docs[OTRO[l]].existe or self.modificado(OTRO[l])))
         n = len(self.bloques)
-        self.info.setText(f"{self.actual + 1} de {n}" if n and self.actual >= 0 else f"{n} dif." if n else "Iguales")
-        self.acciones["guardar"].setEnabled(any(self.modificado(l) for l in "ab"))
+        falta = any(self.modificado(l) for l in "ab")
+        self.info.setText(f"{self.actual + 1} de {n}" if n and self.actual >= 0 else f"{n} dif." if n
+                          else "Sin guardar" if falta else "Iguales")
+        self.acciones["guardar"].setEnabled(falta)
+        self.acciones["guardar"].setText("● Guardar" if falta else "Guardar")
+        self._habilitar_navegacion()
         self._mostrar_aviso()
         for w in (self.ed["a"].viewport(), self.ed["b"].viewport(), self.enlaces):
             w.update()
@@ -458,13 +482,21 @@ class VistaArchivo(QWidget):
         textos = [f"{l.upper()} contiene caracteres que el editor no puede conservar: es de solo lectura. "
                   "Cópialo completo desde la vista de carpetas." for l in "ab" if not self.fiel[l]]
         fa, fb = self.formato["a"], self.formato["b"]
+        lados = [l.upper() for l in "ab" if self.modificado(l)]
+        listo = bool(lados) and not self.bloques
+        if listo:
+            textos.append(f"Ya no hay diferencias, pero falta guardar {' y '.join(lados)}: "
+                          "en el disco los archivos siguen distintos.")
         if not self.bloques and self.docs["a"].existe and self.docs["b"].existe \
                 and (fa.codificacion, fa.bom, fa.eol, bool(fa.mezcla)) != (fb.codificacion, fb.bom, fb.eol, bool(fb.mezcla)):
             textos.append("El texto es el mismo, pero cambia la codificación o el fin de línea. "
                           "«Archivo completo» los deja idénticos.")
         c = colores(self.ed["a"])
-        self.aviso.setText("\n".join(textos))
-        self.aviso.setStyleSheet(f"background: {c['aviso'].name()};")
+        self.aviso_texto.setText("\n".join(textos))
+        self.aviso_guardar.setVisible(listo)
+        paleta = self.aviso.palette()
+        paleta.setColor(QPalette.Window, c["aviso"])
+        self.aviso.setPalette(paleta)
         self.aviso.setVisible(bool(textos))
 
     # ---- navegación ----
@@ -481,16 +513,63 @@ class VistaArchivo(QWidget):
             self.ed[l].actual = k
         self._refrescar()
 
-    def mover(self, paso):
-        self._asegurar_al_dia()
-        if self.bloques:
-            self.ir_a((self.actual + paso) % len(self.bloques) if self.actual >= 0 else (0 if paso > 0 else -1))
+    def _vecinos(self):
+        """Índices del bloque anterior y del siguiente; quedan fuera de rango si no hay más.
 
-    def ir_a(self, k):
-        if not self.bloques:
+        Siempre a partir de lo que se ve: si se bajó con la rueda, no se vuelve al bloque marcado antes."""
+        if self._libre:
+            linea = self.ed[self._libre].textCursor().blockNumber()
+            arriba, abajo = self._pantalla(self._libre)
+            if arriba <= linea <= abajo:
+                sig = bisect.bisect_right(self._inicios[self._libre], linea)
+                return sig - 1, sig
+        if self._se_ve(self.actual):
+            return self.actual - 1, self.actual + 1
+        sig = bisect.bisect_left(self._inicios["b"], self._pantalla("b")[0])
+        return sig - 1, sig
+
+    def _pantalla(self, l):
+        """Primera y última línea visibles de un lado."""
+        arriba = self.ed[l].firstVisibleBlock().blockNumber()
+        return arriba, arriba + max(1, self.ed[l].verticalScrollBar().pageStep()) - 1
+
+    def _se_ve(self, k):
+        if not 0 <= k < len(self.bloques):
+            return False
+        for l in "ab":
+            (d1, d2), (arriba, abajo) = self.bloques[k].rango(l), self._pantalla(l)
+            if d1 <= abajo and max(d2 - 1, d1) >= arriba:
+                return True
+        return False
+
+    def _seguir_vista(self):
+        """Al desplazarse, el bloque marcado pasa a ser uno de los visibles, o ninguno."""
+        if not self._se_ve(self.actual):
+            arriba, abajo = self._pantalla("b")
+            k = bisect.bisect_left(self._inicios["b"], (arriba + abajo) // 2)
+            cerca = [x for x in (k, k - 1) if self._se_ve(x)]
+            nuevo = cerca[0] if cerca else -1
+            if nuevo != self.actual:
+                self._fijar_actual(nuevo)
+        self._habilitar_navegacion()
+
+    def _habilitar_navegacion(self):
+        ant, sig = self._vecinos()
+        self.acciones["anterior"].setEnabled(ant >= 0)
+        self.acciones["siguiente"].setEnabled(sig < len(self.bloques))
+
+    def mover(self, paso):
+        """Va al bloque anterior o siguiente. En los extremos se queda donde está."""
+        self._asegurar_al_dia()
+        self.ir_a(self._vecinos()[0 if paso < 0 else 1], paso)
+
+    def ir_a(self, k, paso=0):
+        """Marca el bloque k y lo muestra. Con paso, la vista solo se mueve en ese sentido."""
+        if not 0 <= k < len(self.bloques):
             return
-        k %= len(self.bloques)
+        self._libre = None
         b = self.bloques[k]
+        desde = {l: self.ed[l].verticalScrollBar().value() for l in "ab"}
         self._moviendo = True
         try:
             for l in "ab":
@@ -500,7 +579,11 @@ class VistaArchivo(QWidget):
                 c.setPosition(e.document().findBlockByNumber(min(d1, e.blockCount() - 1)).position())
                 e.setTextCursor(c)
                 filas = max(1, len(e.lineas_visibles()))
-                e.verticalScrollBar().setValue(max(0, d1 - filas // 3))
+                barra = e.verticalScrollBar()
+                destino = max(0, d1 - filas // 3)
+                if paso:
+                    destino = (max if paso > 0 else min)(destino, desde[l])
+                barra.setValue(destino)
         finally:
             self._moviendo = False
         self._fijar_actual(k)
@@ -513,9 +596,14 @@ class VistaArchivo(QWidget):
         for k, b in enumerate(self.bloques):
             d1, d2 = b.rango(l)
             if d1 <= n < d2:
+                self._libre = None
                 if k != self.actual:
                     self._fijar_actual(k)
+                else:
+                    self._habilitar_navegacion()
                 return
+        self._libre = l
+        self._habilitar_navegacion()
 
     def _equivalente(self, l, linea):
         """Posición en el otro lado que corresponde a una línea (puede ser fraccionaria)."""
@@ -542,6 +630,7 @@ class VistaArchivo(QWidget):
             otra.setValue(round(self._equivalente(l, ref) - frac * otra.pageStep()))
         finally:
             self._moviendo = False
+        self._seguir_vista()
 
     # ---- pasar contenido ----
     def pasar_bloque(self, k, origen, sin_reemplazar=False):
@@ -563,8 +652,11 @@ class VistaArchivo(QWidget):
         self.ed[destino].setFocus()     # para que Deshacer actúe sobre el lado que cambió
         self._ultimo = destino
         self.recalcular()
-        if self.bloques:
-            self.ir_a(min(k, len(self.bloques) - 1))
+        if k < len(self.bloques):
+            self.ir_a(k)
+        else:       # era el último: la vista se queda ahí en vez de retroceder al anterior
+            self._libre = destino
+            self._fijar_actual(-1)
 
     def pasar_todo(self, origen):
         destino = OTRO[origen]
@@ -635,13 +727,18 @@ class VistaArchivo(QWidget):
             return
         self.docs = nuevos
         self._moviendo = True
-        pos = {l: self.ed[l].verticalScrollBar().value() for l in "ab"}
+        pos = {l: (self.ed[l].verticalScrollBar().value(), self.ed[l].textCursor().blockNumber()) for l in "ab"}
         for l in "ab":
             self._cargar_editor(l)
+            e = self.ed[l]
+            c = e.textCursor()
+            c.setPosition(e.document().findBlockByNumber(min(pos[l][1], e.blockCount() - 1)).position())
+            e.setTextCursor(c)
         self.recalcular()
         for l in "ab":
-            self.ed[l].verticalScrollBar().setValue(pos[l])
+            self.ed[l].verticalScrollBar().setValue(pos[l][0])
         self._moviendo = False
+        self._seguir_vista()
 
     def revisar_disco(self):
         """Si cambió en disco y no hay nada sin guardar, se vuelve a leer solo."""

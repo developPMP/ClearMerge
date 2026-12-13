@@ -7,14 +7,15 @@
 """
 
 import os
+import platform
 import sys
 
-from PySide6.QtCore import QLibraryInfo, QLocale, Qt, QTranslator
+from PySide6.QtCore import QLibraryInfo, QLocale, Qt, QTranslator, qVersion
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QTabWidget
 
 import nucleo
-from comun import avisar
+from comun import VERSION, avisar
 from vista_archivo import VistaArchivo
 from vista_carpetas import VistaCarpetas
 
@@ -37,8 +38,16 @@ class Ventana(QMainWindow):
             a = QAction(texto, self, triggered=lambda *_, fn=fn: fn())
             a.setShortcut(sec)
             m.addAction(a)
+        m = self.menuBar().addMenu(f"Versión {VERSION}")
+        a = QAction("Acerca de ClearMerge…", self, triggered=lambda *_: self.acerca_de())
+        a.setMenuRole(QAction.NoRole)       # en Mac, que no se mueva al menú de la aplicación
+        m.addAction(a)
         QApplication.instance().applicationStateChanged.connect(
             lambda e: e == Qt.ApplicationActive and self._pestana_activa())
+
+    def acerca_de(self):
+        avisar(self, f"ClearMerge {VERSION}\n\nComparador de carpetas y archivos para Windows 11 y macOS.\n\n"
+                     f"Python {platform.python_version()} · Qt {qVersion()}\n{os.path.dirname(os.path.abspath(__file__))}")
 
     # ---- pestañas ----
     def _agregar(self, vista):
@@ -52,7 +61,7 @@ class Ventana(QMainWindow):
         if k >= 0:
             self.tabs.setTabText(k, vista.titulo().replace("&", "&&"))
             if vista is self.tabs.currentWidget():
-                self.setWindowTitle(f"{vista.titulo()} — ClearMerge")
+                self.setWindowTitle(f"{vista.titulo()} — ClearMerge {VERSION}")
 
     def _pestana_activa(self, *_):
         v = self.tabs.currentWidget()
@@ -67,6 +76,7 @@ class Ventana(QMainWindow):
     def nueva_carpetas(self, a="", b=""):
         v = VistaCarpetas(a, b)
         v.abrir_archivos.connect(lambda x, y: self.abrir_archivos(x, y, v.opciones()))
+        v.pendientes = lambda: list(self._sin_guardar(v).values())
         v.disco_cambiado.connect(lambda: [w.revisar_disco() for w in self.vistas(VistaArchivo)])
         self._agregar(v)
         if a and b:
@@ -84,8 +94,26 @@ class Ventana(QMainWindow):
             avisar(self, f"{os.path.basename(a)}\n\n{getattr(e, 'strerror', None) or e}")
             return None
         v.guardado.connect(lambda: [c.actualizar() for c in self.vistas(VistaCarpetas)])
+        v.titulo_cambiado.connect(self._marcar_sin_guardar)
         self._agregar(v)
         return v
+
+    def _sin_guardar(self, carpetas):
+        """{rel: vista} de los archivos de esa comparación que están abiertos con cambios sin guardar."""
+        if not carpetas.comp:
+            return {}
+        res = {}
+        for v in self.vistas(VistaArchivo):
+            if any(v.modificado(l) for l in "ab"):
+                rel = os.path.relpath(v.docs["a"].ruta, carpetas.comp.rutas["a"]) \
+                    if v.docs["a"].ruta.startswith(os.path.join(carpetas.comp.rutas["a"], "")) else None
+                if rel and v.docs["b"].ruta == carpetas.comp.ruta("b", rel):
+                    res[rel] = v
+        return res
+
+    def _marcar_sin_guardar(self):
+        for c in self.vistas(VistaCarpetas):
+            c.marcar({rel: not v.bloques for rel, v in self._sin_guardar(c).items()})
 
     def elegir_archivos(self):
         rutas = []
@@ -106,6 +134,7 @@ class Ventana(QMainWindow):
             v.detener()
         self.tabs.removeTab(k)
         v.deleteLater()
+        self._marcar_sin_guardar()
         if not self.tabs.count():
             self.nueva_carpetas()
 
@@ -123,11 +152,15 @@ class Ventana(QMainWindow):
 
 def main(argv):
     args = argv[1:]
+    if args == ["--version"]:
+        print(f"ClearMerge {VERSION}")
+        return 0
     if len(args) not in (0, 2) or "-h" in args or "--help" in args:
         print(__doc__)
         return 0 if "-h" in args or "--help" in args else 2
     app = QApplication(argv[:1])
     app.setApplicationName("ClearMerge")
+    app.setApplicationVersion(VERSION)
     tr = QTranslator(app)
     if tr.load(QLocale(QLocale.Spanish), "qtbase", "_", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(tr)

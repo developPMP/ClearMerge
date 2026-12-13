@@ -35,12 +35,16 @@ También acepta dos carpetas o dos archivos: `ClearMerge.bat A B` o `./ClearMerg
 
 Para llevarlo a otro equipo, copia la carpeta **sin** `.venv` ni `.venv-windows`: cada equipo crea el suyo.
 
+La versión aparece en el título de la ventana y en el menú, junto a **Archivo**. Si actualizas el código con ClearMerge abierto, ciérralo y
+vuelve a abrirlo para usar la versión nueva.
+
 ## Vista de carpetas
 
 - Elige o arrastra las carpetas A y B y presiona **Comparar**.
 - El nombre tachado indica que el elemento falta en ese lado.
 - **Copiar A → B / A ← B** copia archivos o carpetas completas y crea las subcarpetas que falten.
   Solo pregunta si va a sobrescribir algo.
+- **⟳ Refrescar** (F5) vuelve a comparar. Si tienes archivos fusionados sin guardar, ofrece guardarlos antes.
 - **Eliminar** envía a la papelera.
 - Doble clic en un archivo abre sus diferencias.
 
@@ -50,7 +54,8 @@ Para llevarlo a otro equipo, copia la carpeta **sin** `.venv` ni `.venv-windows`
   Con **Mayús + clic** lo agregan debajo, sin reemplazar lo que había.
 - Puedes **escribir en cualquiera de los dos lados**; las diferencias se recalculan solas.
 - **Archivo completo** deja un lado idéntico al otro, o lo crea si no existe.
-- Nada cambia en el disco hasta que presionas **Guardar**.
+- Nada cambia en el disco hasta que presionas **Guardar**. Mientras tanto, la lista de carpetas muestra
+  el archivo como "● Igual, sin guardar"; al guardarlo, desaparece de las diferencias.
 
 | Acción | Windows | Mac |
 |---|---|---|

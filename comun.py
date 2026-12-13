@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import QLabel, QMessageBox, QSizePolicy
 
+VERSION = "1.1.0"       # se muestra en el título; subirla con cada cambio que se entregue
 MAC = sys.platform == "darwin"
 
 CLARO = {

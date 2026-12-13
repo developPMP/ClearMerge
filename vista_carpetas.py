@@ -7,7 +7,7 @@ from PySide6.QtCore import QFile, Qt, Signal
 from PySide6.QtGui import QAction, QBrush, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMenu, QMessageBox, QPushButton, QStyle, QToolBar, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 import nucleo as N
 from comun import MAC, Tarea, atajo, avisar, colores, con_atajo, preguntar
@@ -39,6 +39,9 @@ class VistaCarpetas(QWidget):
     def __init__(self, ruta_a="", ruta_b="", padre=None):
         super().__init__(padre)
         self.comp, self.tarea, self._abiertos, self._cerrados = None, None, set(), set()
+        self._repetir = False               # se pidió refrescar mientras había otra tarea en marcha
+        self._items, self._marcados = {}, {}
+        self.pendientes = lambda: []        # archivos abiertos sin guardar; lo define la ventana
         self._construir()
         self.campo["a"].setText(ruta_a)
         self.campo["b"].setText(ruta_b)
@@ -96,6 +99,9 @@ class VistaCarpetas(QWidget):
             barra.addAction(a)
             self.acciones[clave] = a
 
+        accion("actualizar", "⟳ Refrescar", self.refrescar, QKeySequence("F5"),
+               "Volver a comparar estas carpetas")
+        barra.addSeparator()
         accion("abrir", "Ver diferencias", self.abrir, ayuda="Abrir la comparación lado a lado (doble clic)")
         barra.addSeparator()
         accion("copiar_ab", "Copiar A → B", lambda: self.copiar("a"), atajo("Right"),
@@ -111,7 +117,6 @@ class VistaCarpetas(QWidget):
         barra.addSeparator()
         accion("expandir", "Expandir", lambda: self.arbol.expandAll())
         accion("contraer", "Contraer", lambda: self.arbol.collapseAll())
-        accion("actualizar", "Actualizar", self.actualizar, QKeySequence("F5"), "Volver a comparar las mismas carpetas")
 
         self.arbol = QTreeWidget(selectionMode=QTreeWidget.ExtendedSelection, uniformRowHeights=True)
         self.arbol.setColumnCount(7)
@@ -132,6 +137,8 @@ class VistaCarpetas(QWidget):
                           activated=lambda: self.arbol.currentItem() and self._activar(self.arbol.currentItem()))
         self.arbol.setExpandsOnDoubleClick(False)
         self.arbol.itemSelectionChanged.connect(self._habilitar)
+        self.arbol.currentItemChanged.connect(lambda *_: self._habilitar())
+        self.arbol.verticalScrollBar().valueChanged.connect(self._habilitar_navegacion)
         self.arbol.itemExpanded.connect(lambda i: self._recordar(i, True))
         self.arbol.itemCollapsed.connect(lambda i: self._recordar(i, False))
 
@@ -192,6 +199,8 @@ class VistaCarpetas(QWidget):
             else:
                 self.estado.setText("No se completó.")
                 avisar(self, str(error), error=True)
+            if self._repetir and not self.tarea:
+                self.actualizar()
         t.lista.connect(fin)
         t.fallo.connect(lambda e: fin(None, e))
         self.estado.setText(rotulo)
@@ -201,14 +210,16 @@ class VistaCarpetas(QWidget):
 
     def detener(self):
         """Al cerrar la ventana."""
+        self._repetir = False
         if self.tarea:
             self.tarea.cancelar()
             self.tarea.wait()
 
     def _comparar_o_cancelar(self):
         if self.tarea:
+            self._repetir = False
             self.tarea.cancelar()
-        else:
+        elif self._ofrecer_guardar():
             self.comparar()
 
     def comparar(self):
@@ -224,7 +235,26 @@ class VistaCarpetas(QWidget):
             self._abiertos, self._cerrados = set(), set()
         self._comparar_rutas(r["a"], r["b"])
 
+    def _ofrecer_guardar(self):
+        """La comparación lee el disco: lo fusionado y no guardado seguiría apareciendo distinto."""
+        vistas = self.pendientes()
+        if not vistas:
+            return True
+        nombres = "\n".join("• " + os.path.basename(v.docs["a"].ruta) for v in vistas[:10])
+        r = preguntar(self, "ClearMerge", f"Hay {len(vistas)} archivo(s) con cambios sin guardar:\n{nombres}\n\n"
+                      "Mientras no los guardes, seguirán apareciendo como distintos.",
+                      ["Guardar y refrescar", "Refrescar sin guardar"])
+        return r == 1 or (r == 0 and all([v.guardar_todo() for v in vistas]))
+
+    def refrescar(self):
+        if self._ofrecer_guardar():
+            self.actualizar()
+
     def actualizar(self):
+        if self.tarea:
+            self._repetir = True
+            return
+        self._repetir = False
         if self.comp:
             self._comparar_rutas(self.comp.rutas["a"], self.comp.rutas["b"])
 
@@ -279,6 +309,7 @@ class VistaCarpetas(QWidget):
         self.arbol.setUpdatesEnabled(False)
         self.arbol.clear()
         a_abrir, a_elegir, actual = [], [], None
+        self._items, marcados, self._marcados = {}, self._marcados, {}
 
         def crear(n):
             nonlocal actual
@@ -299,9 +330,8 @@ class VistaCarpetas(QWidget):
                 it.setText(cf, time.strftime("%Y-%m-%d %H:%M", time.localtime(i.fecha_ns / 1e9)))
                 if n.estado != N.IGUAL:
                     it.setForeground(cn, QBrush(c[n.estado]))
-            it.setText(COL_ESTADO, n.estado + (f" ({n.detalle})" if n.detalle else ""))
-            it.setToolTip(COL_ESTADO, it.text(COL_ESTADO))
-            it.setForeground(COL_ESTADO, QBrush(c["tenue"] if n.estado == N.IGUAL else c[n.estado]))
+            self._items[n.rel] = it
+            self._poner_estado(it, c)
             for h in n.hijos:
                 if h.estado != N.IGUAL or self.iguales.isChecked():
                     it.addChild(crear(h))
@@ -326,7 +356,29 @@ class VistaCarpetas(QWidget):
         self.arbol.setUpdatesEnabled(True)
         self.arbol.blockSignals(False)
         self.arbol.verticalScrollBar().setValue(pos)
+        self.marcar(marcados)
         self._habilitar()
+
+    def _poner_estado(self, it, c, iguales=None):
+        n = it.data(0, NODO)
+        if iguales is None:
+            it.setText(COL_ESTADO, n.estado + (f" ({n.detalle})" if n.detalle else ""))
+            color = c["tenue"] if n.estado == N.IGUAL else c[n.estado]
+        else:
+            it.setText(COL_ESTADO, "● Igual, sin guardar" if iguales else "● Sin guardar")
+            color = c["actual"]
+        it.setToolTip(COL_ESTADO, it.text(COL_ESTADO))
+        it.setForeground(COL_ESTADO, QBrush(color))
+
+    def marcar(self, marcados):
+        """Señala los archivos abiertos con cambios sin guardar: {rel: True si ya son iguales}."""
+        if marcados == self._marcados:
+            return
+        c = colores(self.arbol)
+        for rel in set(self._marcados) | set(marcados):
+            if rel in self._items:
+                self._poner_estado(self._items[rel], c, marcados.get(rel))
+        self._marcados = dict(marcados)
 
     def seleccion(self):
         return [i.data(0, NODO) for i in self.arbol.selectedItems()]
@@ -338,8 +390,14 @@ class VistaCarpetas(QWidget):
         for l in "ab":
             self.acciones["eliminar_" + l].setEnabled(libre and any(n.info(l) for n in sel))
         self.acciones["abrir"].setEnabled(libre and bool(sel))
-        for k in ("anterior", "siguiente", "expandir", "contraer", "actualizar"):
+        for k in ("expandir", "contraer", "actualizar"):
             self.acciones[k].setEnabled(libre)
+        self._habilitar_navegacion()
+
+    def _habilitar_navegacion(self, *_):
+        for k, paso in (("anterior", -1), ("siguiente", 1)):
+            self.acciones[k].setEnabled(not self.ocupado() and self.comp is not None
+                                        and self._cambio_desde(paso) is not None)
 
     def _menu(self, pos):
         if self.arbol.itemAt(pos):
@@ -383,16 +441,29 @@ class VistaCarpetas(QWidget):
             pila += [it.child(k) for k in reversed(range(it.childCount()))]
         return res
 
-    def ir_a_cambio(self, paso):
-        filas = self._filas()
-        act = self.arbol.currentItem()
-        pos = next((k for k, i in enumerate(filas) if i is act), -1)
+    def _cambio_desde(self, paso):
+        """Siguiente (o anterior) elemento distinto a partir del actual; None si no hay más."""
+        act, vista = self.arbol.currentItem(), self.arbol.viewport().rect()
+        if act and self.arbol.visualItemRect(act).intersects(vista):
+            it = QTreeWidgetItemIterator(act)
+            it += paso
+        else:       # nada elegido a la vista: se parte de lo que se ve en pantalla
+            alto = self.arbol.visualItemRect(self.arbol.topLevelItem(0)).height() if self.arbol.topLevelItemCount() else 0
+            desde = self.arbol.itemAt(1, 1 if paso > 0 else vista.height() - 1 - max(alto, 1) // 2)
+            if desde is None:
+                if paso < 0 or not alto:
+                    return None
+                desde = self.arbol.topLevelItem(0)
+            it = QTreeWidgetItemIterator(desde)
+        while it.value():
+            n = it.value().data(0, NODO)
+            if n.estado != N.IGUAL and (not n.hijos or n.estado == N.TIPO_DISTINTO):
+                return it.value()
+            it += paso
+        return None
 
-        def es_cambio(i):
-            n = i.data(0, NODO)
-            return n.estado != N.IGUAL and (not n.hijos or n.estado == N.TIPO_DISTINTO)
-        orden = filas[pos + 1:] + filas[:pos + 1] if paso > 0 else (filas[:max(pos, 0)][::-1] + filas[max(pos, 0):][::-1])
-        it = next((i for i in orden if es_cambio(i)), None)
+    def ir_a_cambio(self, paso):
+        it = self._cambio_desde(paso)
         if it:
             self.arbol.setCurrentItem(it)
             self.arbol.scrollToItem(it)
