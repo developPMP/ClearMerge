@@ -317,12 +317,12 @@ class VistaArchivo(QWidget):
         barra.addSeparator()
         accion("bloque_ab", "Bloque A → B", lambda: self.pasar_bloque(self.actual, "a"), atajo("Right"),
                "Pasar el bloque actual de A a B")
-        accion("bloque_ba", "Bloque A ← B", lambda: self.pasar_bloque(self.actual, "b"), atajo("Left"),
+        accion("bloque_ba", "Bloque B → A", lambda: self.pasar_bloque(self.actual, "b"), atajo("Left"),
                "Pasar el bloque actual de B a A")
         barra.addSeparator()
         accion("todo_ab", "Archivo completo A → B", lambda: self.pasar_todo("a"),
                ayuda="Dejar B idéntico a A (se aplica al guardar)")
-        accion("todo_ba", "Archivo completo A ← B", lambda: self.pasar_todo("b"),
+        accion("todo_ba", "Archivo completo B → A", lambda: self.pasar_todo("b"),
                ayuda="Dejar A idéntico a B (se aplica al guardar)")
         barra.addSeparator()
         accion("deshacer", "Deshacer", lambda: self._editor_activo().undo())

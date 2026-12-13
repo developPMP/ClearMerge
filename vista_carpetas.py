@@ -105,9 +105,9 @@ class VistaCarpetas(QWidget):
         accion("abrir", "Ver diferencias", self.abrir, ayuda="Abrir la comparación lado a lado (doble clic)")
         barra.addSeparator()
         accion("copiar_ab", "Copiar A → B", lambda: self.copiar("a"), atajo("Right"),
-               "Copiar lo seleccionado de A a B, creando las carpetas que falten")
-        accion("copiar_ba", "Copiar A ← B", lambda: self.copiar("b"), atajo("Left"),
-               "Copiar lo seleccionado de B a A, creando las carpetas que falten")
+               "Origen: A. Destino: B. Copia lo seleccionado, creando las carpetas que falten")
+        accion("copiar_ba", "Copiar B → A", lambda: self.copiar("b"), atajo("Left"),
+               "Origen: B. Destino: A. Copia lo seleccionado, creando las carpetas que falten")
         barra.addSeparator()
         accion("eliminar_a", "Eliminar en A", lambda: self.eliminar("a"), ayuda="Enviar a la papelera")
         accion("eliminar_b", "Eliminar en B", lambda: self.eliminar("b"), ayuda="Enviar a la papelera")

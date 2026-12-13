@@ -42,7 +42,7 @@ vuelve a abrirlo para usar la versión nueva.
 
 - Elige o arrastra las carpetas A y B y presiona **Comparar**.
 - El nombre tachado indica que el elemento falta en ese lado.
-- **Copiar A → B / A ← B** copia archivos o carpetas completas y crea las subcarpetas que falten.
+- **Copiar A → B / Copiar B → A** (siempre origen → destino) copia archivos o carpetas completas y crea las subcarpetas que falten.
   Solo pregunta si va a sobrescribir algo.
 - **⟳ Refrescar** (F5) vuelve a comparar. Si tienes archivos fusionados sin guardar, ofrece guardarlos antes.
 - **Eliminar** envía a la papelera.

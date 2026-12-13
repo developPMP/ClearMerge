@@ -329,6 +329,16 @@ class Carpetas(ConVentana):
         s = c.arbol.verticalScrollBar(); s.setValue(s.maximum() // 2); c.ir_a_cambio(1); self.assertGreater(act(), 50)
         c.arbol.setCurrentItem(c._filas()[0]); s.setValue(s.maximum()); c.ir_a_cambio(1); self.assertGreater(act(), 150)
 
+    def test_los_textos_dicen_origen_y_destino(self):
+        c = self.carpetas(); w = self.archivos(b"1\n", b"2\n")
+        for v, claves in ((c, ("copiar",)), (w, ("bloque", "todo"))):
+            for k in claves:
+                self.assertTrue(v.acciones[k + "_ab"].text().endswith("A → B")); self.assertTrue(v.acciones[k + "_ba"].text().endswith("B → A"))
+
+    def test_copiar_de_b_a_a(self):
+        self.poner(self.b, "s/x", b"de B"); c = self.carpetas(); self.elegir(c, "s/x"); c.acciones["copiar_ba"].trigger(); self.esperar(c)
+        self.assertEqual(self.leer(self.a, "s/x"), b"de B")
+
     def test_el_titulo_muestra_la_version(self):
         self.carpetas(); self.assertRegex(self.v.windowTitle(), r"ClearMerge \d+\.\d+\.\d+$")
         menus = [a.text() for a in self.v.menuBar().actions()]
