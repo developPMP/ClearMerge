@@ -3,9 +3,28 @@
 Comparador de carpetas y archivos. Compara dos carpetas con todas sus subcarpetas, y sus archivos lado a lado, al estilo de Meld.
 Para Windows 11 y macOS.
 
-## Abrir
+## Requisitos
 
-Necesita Python 3.10 o superior. La primera vez instala PySide6 (requiere internet).
+- **Python 3.10 o superior.** En Windows, desde [python.org](https://www.python.org/downloads/);
+  si el instalador muestra la casilla "Add python.exe to PATH", márcala.
+- **PySide6** (`PySide6-Essentials`), la única librería externa. Lo demás ya viene con Python.
+
+No hace falta instalar PySide6 a mano: los lanzadores lo hacen la primera vez que se abren (requiere
+internet), en un entorno propio que no modifica tu Python.
+
+### Instalación manual en Windows (opcional)
+
+En una terminal abierta en la carpeta del proyecto:
+
+```
+py -m pip install -r requirements.txt
+py comparador.py
+```
+
+En Mac usa `ClearMerge.command`: el Python de Homebrew suele rechazar las instalaciones directas con
+`pip` (error `externally-managed-environment`), y el lanzador lo evita con su propio entorno.
+
+## Abrir
 
 | Sistema | Cómo |
 |---|---|
