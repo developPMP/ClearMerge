@@ -1,0 +1,62 @@
+# ClearMerge
+
+Comparador de carpetas y archivos. Compara dos carpetas con todas sus subcarpetas, y sus archivos lado a lado, al estilo de Meld.
+Para Windows 11 y macOS.
+
+## Abrir
+
+Necesita Python 3.10 o superior. La primera vez instala PySide6 (requiere internet).
+
+| Sistema | Cómo |
+|---|---|
+| Windows 11 | Doble clic en `ClearMerge.bat`, o arrastra dos carpetas encima |
+| macOS | Doble clic en `ClearMerge.command` |
+
+También acepta dos carpetas o dos archivos: `ClearMerge.bat A B` o `./ClearMerge.command A B`.
+
+Para llevarlo a otro equipo, copia la carpeta **sin** `.venv` ni `.venv-windows`: cada equipo crea el suyo.
+
+## Vista de carpetas
+
+- Elige o arrastra las carpetas A y B y presiona **Comparar**.
+- El nombre tachado indica que el elemento falta en ese lado.
+- **Copiar A → B / A ← B** copia archivos o carpetas completas y crea las subcarpetas que falten.
+  Solo pregunta si va a sobrescribir algo.
+- **Eliminar** envía a la papelera.
+- Doble clic en un archivo abre sus diferencias.
+
+## Vista de archivo
+
+- Las **flechas** del centro pasan ese bloque al otro lado.
+  Con **Mayús + clic** lo agregan debajo, sin reemplazar lo que había.
+- Puedes **escribir en cualquiera de los dos lados**; las diferencias se recalculan solas.
+- **Archivo completo** deja un lado idéntico al otro, o lo crea si no existe.
+- Nada cambia en el disco hasta que presionas **Guardar**.
+
+| Acción | Windows | Mac |
+|---|---|---|
+| Cambio anterior / siguiente | Alt+↑ / Alt+↓ (o F7 / F8) | ⌘⌥↑ / ⌘⌥↓ (o F7 / F8) |
+| Pasar a B / pasar a A | Alt+→ / Alt+← | ⌘⌥→ / ⌘⌥← |
+| Guardar | Ctrl+S | ⌘S |
+| Deshacer | Ctrl+Z | ⌘Z |
+| Volver a leer | F5 | F5 |
+| Cerrar pestaña | Ctrl+W | ⌘W |
+
+## Límites
+
+- Los archivos binarios y los de más de 10 MB no se abren: se copian completos desde la vista de carpetas.
+- Los enlaces simbólicos no se siguen; se compara a dónde apuntan.
+- Lo que coincide con **Ignorar** (`.git`, `target`, `node_modules`…) no se compara ni se copia.
+
+## Código
+
+| Archivo | Contenido |
+|---|---|
+| `nucleo.py` | Lógica sin interfaz: comparar, alinear, copiar, guardar |
+| `vista_carpetas.py`, `vista_archivo.py` | Las dos vistas |
+| `comparador.py`, `comun.py` | Ventana principal y piezas compartidas |
+| `anterior/comparador_tkinter.py` | Versión anterior, solo como respaldo |
+
+Pruebas en Mac: `.venv/bin/python -m unittest discover -s pruebas`
+
+Pruebas en Windows: `.venv-windows\Scripts\python -m unittest discover -s pruebas`
